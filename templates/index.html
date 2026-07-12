@@ -1,0 +1,1025 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>StockSage AI — Prediction Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<link href="https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=DM+Sans:wght@300;400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #060810;
+    --surface: #0d1117;
+    --surface2: #111827;
+    --border: #1f2a3e;
+    --accent: #00d2ff;
+    --accent2: #0066ff;
+    --green: #00ff88;
+    --red: #ff3355;
+    --orange: #ff9900;
+    --purple: #7c3aed;
+    --text: #e2e8f0;
+    --muted: #64748b;
+    --mono: 'Space Mono', monospace;
+    --sans: 'DM Sans', sans-serif;
+  }
+
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+
+  body {
+    font-family: var(--sans);
+    background: var(--bg);
+    color: var(--text);
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Scan-line overlay */
+  body::before {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background: repeating-linear-gradient(
+      0deg,
+      transparent,
+      transparent 2px,
+      rgba(0,210,255,0.012) 2px,
+      rgba(0,210,255,0.012) 4px
+    );
+    pointer-events: none;
+    z-index: 1000;
+  }
+
+  /* Noise texture */
+  body::after {
+    content: '';
+    position: fixed;
+    inset: 0;
+    background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='noise'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23noise)' opacity='0.035'/%3E%3C/svg%3E");
+    pointer-events: none;
+    z-index: 999;
+    opacity: 0.4;
+  }
+
+  /* ── Header ── */
+  header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 14px 28px;
+    border-bottom: 1px solid var(--border);
+    background: rgba(6,8,16,0.95);
+    backdrop-filter: blur(12px);
+    position: sticky;
+    top: 0;
+    z-index: 100;
+  }
+
+  .logo {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 1.1rem;
+    letter-spacing: 0.08em;
+    color: var(--accent);
+  }
+
+  .logo-icon {
+    width: 32px; height: 32px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    border-radius: 8px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 18px;
+  }
+
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+  }
+
+  .live-dot {
+    width: 8px; height: 8px;
+    border-radius: 50%;
+    background: var(--green);
+    box-shadow: 0 0 8px var(--green);
+    animation: pulse 2s infinite;
+  }
+
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.5; transform: scale(0.8); }
+  }
+
+  .timestamp {
+    font-family: var(--mono);
+    font-size: 0.75rem;
+    color: var(--muted);
+  }
+
+  /* ── Layout ── */
+  .app { display: grid; grid-template-columns: 260px 1fr; min-height: calc(100vh - 57px); }
+
+  /* ── Sidebar ── */
+  aside {
+    border-right: 1px solid var(--border);
+    background: var(--surface);
+    padding: 20px 16px;
+    display: flex;
+    flex-direction: column;
+    gap: 20px;
+  }
+
+  .section-label {
+    font-family: var(--mono);
+    font-size: 0.65rem;
+    letter-spacing: 0.12em;
+    color: var(--muted);
+    text-transform: uppercase;
+    margin-bottom: 8px;
+  }
+
+  .ticker-list { display: flex; flex-direction: column; gap: 4px; }
+
+  .ticker-item {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 10px 12px;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+    border: 1px solid transparent;
+  }
+
+  .ticker-item:hover { background: var(--surface2); border-color: var(--border); }
+  .ticker-item.active {
+    background: rgba(0,210,255,0.08);
+    border-color: rgba(0,210,255,0.3);
+  }
+
+  .ticker-sym {
+    font-family: var(--mono);
+    font-weight: 700;
+    font-size: 0.9rem;
+    color: var(--text);
+  }
+
+  .ticker-item.active .ticker-sym { color: var(--accent); }
+
+  .ticker-price {
+    text-align: right;
+  }
+
+  .ticker-price .price {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text);
+  }
+
+  .ticker-price .chg {
+    font-size: 0.7rem;
+    font-family: var(--mono);
+  }
+
+  .up { color: var(--green); }
+  .down { color: var(--red); }
+
+  /* ── Controls ── */
+  .ctrl-group { display: flex; flex-direction: column; gap: 10px; }
+
+  label.ctrl-label {
+    font-size: 0.75rem;
+    color: var(--muted);
+    display: block;
+    margin-bottom: 4px;
+  }
+
+  select, input[type=range] {
+    width: 100%;
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    color: var(--text);
+    border-radius: 6px;
+    padding: 8px 10px;
+    font-family: var(--sans);
+    font-size: 0.85rem;
+    outline: none;
+    appearance: none;
+    cursor: pointer;
+  }
+
+  select:focus { border-color: var(--accent); }
+
+  input[type=range] {
+    padding: 0;
+    height: 4px;
+    accent-color: var(--accent);
+    cursor: pointer;
+  }
+
+  .range-row { display: flex; justify-content: space-between; font-size: 0.75rem; color: var(--muted); margin-top: 2px; }
+
+  .btn-primary {
+    width: 100%;
+    padding: 12px;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #000;
+    font-weight: 700;
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    letter-spacing: 0.05em;
+    border: none;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .btn-primary:hover { opacity: 0.85; transform: translateY(-1px); }
+  .btn-primary:active { transform: translateY(0); }
+  .btn-primary:disabled { opacity: 0.4; cursor: not-allowed; transform: none; }
+
+  .btn-secondary {
+    width: 100%;
+    padding: 10px;
+    background: transparent;
+    color: var(--accent);
+    font-weight: 600;
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    letter-spacing: 0.04em;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+
+  .btn-secondary:hover { background: rgba(0,210,255,0.08); }
+
+  /* ── Main Panel ── */
+  main { display: flex; flex-direction: column; padding: 24px; gap: 20px; overflow-y: auto; }
+
+  /* ── Metric Cards ── */
+  .metrics-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: 12px; }
+
+  .metric-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    position: relative;
+    overflow: hidden;
+  }
+
+  .metric-card::before {
+    content: '';
+    position: absolute;
+    top: 0; left: 0; right: 0;
+    height: 2px;
+    background: linear-gradient(90deg, var(--accent), transparent);
+  }
+
+  .metric-card .m-label { font-size: 0.7rem; color: var(--muted); text-transform: uppercase; letter-spacing: 0.1em; margin-bottom: 6px; }
+  .metric-card .m-val { font-family: var(--mono); font-size: 1.5rem; font-weight: 700; color: var(--text); }
+  .metric-card .m-sub { font-size: 0.75rem; margin-top: 2px; }
+
+  /* ── Chart Panel ── */
+  .chart-panel {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 20px;
+  }
+
+  .chart-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 16px;
+  }
+
+  .chart-title {
+    font-family: var(--mono);
+    font-size: 0.85rem;
+    font-weight: 700;
+    color: var(--text);
+    letter-spacing: 0.05em;
+  }
+
+  .chart-tabs { display: flex; gap: 6px; }
+
+  .chart-tab {
+    padding: 5px 12px;
+    border-radius: 6px;
+    font-size: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: transparent;
+    color: var(--muted);
+    transition: all 0.2s;
+  }
+
+  .chart-tab.active {
+    background: rgba(0,210,255,0.12);
+    border-color: rgba(0,210,255,0.4);
+    color: var(--accent);
+  }
+
+  .canvas-wrap { position: relative; height: 320px; }
+
+  /* ── Results Grid ── */
+  .results-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+
+  .result-card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px;
+  }
+
+  .result-card h3 {
+    font-family: var(--mono);
+    font-size: 0.8rem;
+    color: var(--accent);
+    letter-spacing: 0.08em;
+    margin-bottom: 14px;
+    text-transform: uppercase;
+  }
+
+  .stat-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 7px 0;
+    border-bottom: 1px solid rgba(255,255,255,0.04);
+  }
+
+  .stat-row:last-child { border-bottom: none; }
+  .stat-key { font-size: 0.78rem; color: var(--muted); }
+  .stat-val { font-family: var(--mono); font-size: 0.85rem; font-weight: 700; color: var(--text); }
+
+  /* ── Progress / Loading ── */
+  .progress-bar {
+    height: 3px;
+    background: var(--border);
+    border-radius: 2px;
+    overflow: hidden;
+    margin: 8px 0;
+  }
+
+  .progress-fill {
+    height: 100%;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    border-radius: 2px;
+    transition: width 0.3s;
+    width: 0%;
+  }
+
+  /* ── Toast ── */
+  .toast {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    padding: 12px 20px;
+    border-radius: 10px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    z-index: 200;
+    transform: translateX(120%);
+    transition: transform 0.3s;
+  }
+
+  .toast.show { transform: translateX(0); }
+  .toast.success { background: rgba(0,255,136,0.15); border: 1px solid var(--green); color: var(--green); }
+  .toast.error { background: rgba(255,51,85,0.15); border: 1px solid var(--red); color: var(--red); }
+
+  /* ── Loader ── */
+  .loader-overlay {
+    position: absolute;
+    inset: 0;
+    background: rgba(6,8,16,0.75);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 14px;
+    z-index: 10;
+    display: none;
+  }
+
+  .loader-overlay.active { display: flex; }
+
+  .spinner {
+    width: 36px; height: 36px;
+    border: 3px solid var(--border);
+    border-top-color: var(--accent);
+    border-radius: 50%;
+    animation: spin 0.8s linear infinite;
+  }
+
+  @keyframes spin { to { transform: rotate(360deg); } }
+
+  /* ── Model Badge ── */
+  .model-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: 20px;
+    font-size: 0.7rem;
+    font-weight: 700;
+    font-family: var(--mono);
+    letter-spacing: 0.05em;
+  }
+
+  .badge-arima { background: rgba(124,58,237,0.15); border: 1px solid rgba(124,58,237,0.4); color: #a78bfa; }
+  .badge-lstm { background: rgba(0,210,255,0.12); border: 1px solid rgba(0,210,255,0.3); color: var(--accent); }
+  .badge-ensemble { background: rgba(255,153,0,0.12); border: 1px solid rgba(255,153,0,0.3); color: var(--orange); }
+
+  /* Animations */
+  @keyframes fadeIn { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: translateY(0); } }
+  .fade-in { animation: fadeIn 0.4s ease forwards; }
+
+  .compare-table { width: 100%; border-collapse: collapse; }
+  .compare-table th, .compare-table td {
+    padding: 10px 14px;
+    text-align: left;
+    border-bottom: 1px solid var(--border);
+    font-size: 0.82rem;
+  }
+  .compare-table th { color: var(--muted); font-weight: 600; font-family: var(--mono); font-size: 0.7rem; text-transform: uppercase; }
+  .compare-table td { font-family: var(--mono); color: var(--text); }
+  .compare-table tr:last-child td { border-bottom: none; }
+  .winner { color: var(--green) !important; }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="logo">
+    <div class="logo-icon">📈</div>
+    STOCKSAGE·AI
+  </div>
+  <div class="header-right">
+    <div class="live-dot"></div>
+    <span class="timestamp" id="ts">Loading...</span>
+  </div>
+</header>
+
+<div class="app">
+
+  <!-- ── Sidebar ── -->
+  <aside>
+    <div>
+      <div class="section-label">Markets</div>
+      <div class="ticker-list" id="ticker-list">
+        <div style="color:var(--muted);font-size:.8rem;padding:8px">Loading...</div>
+      </div>
+    </div>
+
+    <div class="ctrl-group">
+      <div class="section-label">Model Configuration</div>
+
+      <div>
+        <label class="ctrl-label">Algorithm</label>
+        <select id="model-select">
+          <option value="arima">ARIMA (3,1,2)</option>
+          <option value="lstm">LSTM Neural Network</option>
+          <option value="ensemble">Ensemble (ARIMA + LSTM)</option>
+        </select>
+      </div>
+
+      <div>
+        <label class="ctrl-label">Forecast Horizon: <span id="horizon-val">30</span> days</label>
+        <input type="range" id="horizon" min="7" max="90" value="30"
+               oninput="document.getElementById('horizon-val').textContent=this.value">
+        <div class="range-row"><span>7d</span><span>90d</span></div>
+      </div>
+
+      <div class="progress-bar" id="prog-wrap" style="display:none">
+        <div class="progress-fill" id="prog-fill"></div>
+      </div>
+
+      <button class="btn-primary" id="predict-btn" onclick="runPrediction()">
+        ▶ RUN PREDICTION
+      </button>
+      <button class="btn-secondary" onclick="runComparison()">
+        ⚖ COMPARE MODELS
+      </button>
+    </div>
+  </aside>
+
+  <!-- ── Main ── -->
+  <main>
+
+    <!-- Metrics Row -->
+    <div class="metrics-row" id="metrics-row">
+      <div class="metric-card">
+        <div class="m-label">Current Price</div>
+        <div class="m-val" id="m-price">—</div>
+        <div class="m-sub" id="m-chg">—</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-label">52-Week High</div>
+        <div class="m-val" id="m-high">—</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-label">52-Week Low</div>
+        <div class="m-val" id="m-low">—</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-label">RSI (14)</div>
+        <div class="m-val" id="m-rsi">—</div>
+        <div class="m-sub" id="m-rsi-state">—</div>
+      </div>
+      <div class="metric-card">
+        <div class="m-label">Avg Volume</div>
+        <div class="m-val" id="m-vol">—</div>
+      </div>
+    </div>
+
+    <!-- Price Chart -->
+    <div class="chart-panel" style="position:relative">
+      <div class="loader-overlay" id="chart-loader"><div class="spinner"></div></div>
+      <div class="chart-header">
+        <span class="chart-title" id="chart-title">SELECT A STOCK</span>
+        <div class="chart-tabs">
+          <button class="chart-tab active" onclick="setRange(90, this)">3M</button>
+          <button class="chart-tab" onclick="setRange(180, this)">6M</button>
+          <button class="chart-tab" onclick="setRange(365, this)">1Y</button>
+          <button class="chart-tab" onclick="setRange(500, this)">All</button>
+        </div>
+      </div>
+      <div class="canvas-wrap">
+        <canvas id="price-chart"></canvas>
+      </div>
+    </div>
+
+    <!-- Results (initially hidden) -->
+    <div class="results-grid" id="results-section" style="display:none">
+
+      <div class="result-card fade-in">
+        <h3>Forecast Preview</h3>
+        <div class="canvas-wrap" style="height:200px">
+          <canvas id="forecast-chart"></canvas>
+        </div>
+      </div>
+
+      <div class="result-card fade-in">
+        <h3 id="res-model-title">Model Results</h3>
+        <div id="res-stats"></div>
+      </div>
+
+    </div>
+
+    <!-- Comparison section -->
+    <div class="chart-panel fade-in" id="compare-section" style="display:none">
+      <div class="chart-header">
+        <span class="chart-title">MODEL COMPARISON — BACKTEST (60 days)</span>
+      </div>
+      <div class="canvas-wrap" style="height:240px">
+        <canvas id="compare-chart"></canvas>
+      </div>
+      <div style="margin-top:16px;overflow-x:auto">
+        <table class="compare-table" id="compare-table"></table>
+      </div>
+    </div>
+
+  </main>
+</div>
+
+<!-- Toast -->
+<div class="toast" id="toast"></div>
+
+<script>
+// ─── State ────────────────────────────────────────────────────────────────────
+let currentTicker = 'AAPL';
+let currentData = null;
+let displayRange = 90;
+let priceChart = null;
+let forecastChart = null;
+let compareChart = null;
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
+window.onload = async () => {
+  updateTimestamp();
+  setInterval(updateTimestamp, 1000);
+  await loadStocks();
+  await loadTickerData('AAPL');
+};
+
+function updateTimestamp() {
+  document.getElementById('ts').textContent =
+    new Date().toLocaleTimeString('en-US', {hour12: false}) + ' UTC';
+}
+
+// ─── Stocks List ──────────────────────────────────────────────────────────────
+async function loadStocks() {
+  try {
+    const res = await fetch('/api/stocks');
+    const stocks = await res.json();
+    const list = document.getElementById('ticker-list');
+    list.innerHTML = '';
+
+    stocks.forEach(s => {
+      const up = s.change >= 0;
+      const item = document.createElement('div');
+      item.className = `ticker-item${s.ticker === 'AAPL' ? ' active' : ''}`;
+      item.dataset.ticker = s.ticker;
+      item.onclick = () => selectTicker(s.ticker);
+      item.innerHTML = `
+        <div class="ticker-sym">${s.ticker}</div>
+        <div class="ticker-price">
+          <div class="price">$${s.price.toLocaleString('en-US', {minimumFractionDigits:2})}</div>
+          <div class="chg ${up ? 'up' : 'down'}">${up ? '▲' : '▼'} ${Math.abs(s.change_pct).toFixed(2)}%</div>
+        </div>`;
+      list.appendChild(item);
+    });
+  } catch (e) { console.error(e); }
+}
+
+function selectTicker(ticker) {
+  document.querySelectorAll('.ticker-item').forEach(el => el.classList.remove('active'));
+  document.querySelector(`[data-ticker="${ticker}"]`)?.classList.add('active');
+  currentTicker = ticker;
+  document.getElementById('results-section').style.display = 'none';
+  document.getElementById('compare-section').style.display = 'none';
+  loadTickerData(ticker);
+}
+
+// ─── Load Data ────────────────────────────────────────────────────────────────
+async function loadTickerData(ticker) {
+  document.getElementById('chart-loader').classList.add('active');
+  try {
+    const res = await fetch(`/api/data/${ticker}`);
+    currentData = await res.json();
+    renderMetrics(currentData);
+    renderPriceChart(currentData, displayRange);
+    document.getElementById('chart-title').textContent =
+      `${ticker} — ${currentData.name} — Price & Indicators`;
+  } catch (e) {
+    showToast('Failed to load data', 'error');
+  }
+  document.getElementById('chart-loader').classList.remove('active');
+}
+
+// ─── Metrics ─────────────────────────────────────────────────────────────────
+function renderMetrics(data) {
+  const closes = data.close;
+  const cur = closes[closes.length - 1];
+  const prev = closes[closes.length - 2];
+  const chg = cur - prev;
+  const chgPct = (chg / prev * 100).toFixed(2);
+  const up = chg >= 0;
+
+  document.getElementById('m-price').textContent = '$' + cur.toLocaleString('en-US', {minimumFractionDigits:2});
+  const chgEl = document.getElementById('m-chg');
+  chgEl.textContent = `${up ? '▲' : '▼'} ${Math.abs(chg).toFixed(2)} (${Math.abs(chgPct)}%)`;
+  chgEl.className = `m-sub ${up ? 'up' : 'down'}`;
+
+  const year = closes.slice(-252);
+  document.getElementById('m-high').textContent = '$' + Math.max(...year).toFixed(2);
+  document.getElementById('m-low').textContent = '$' + Math.min(...year).toFixed(2);
+
+  const rsiArr = data.indicators.rsi.filter(v => v !== null);
+  const rsi = rsiArr[rsiArr.length - 1]?.toFixed(1) || '—';
+  document.getElementById('m-rsi').textContent = rsi;
+  const rsiNum = parseFloat(rsi);
+  const rsiState = rsiNum > 70 ? 'Overbought' : rsiNum < 30 ? 'Oversold' : 'Neutral';
+  const rsiEl = document.getElementById('m-rsi-state');
+  rsiEl.textContent = rsiState;
+  rsiEl.className = `m-sub ${rsiNum > 70 ? 'down' : rsiNum < 30 ? 'up' : ''}`;
+
+  const vol = data.volume.slice(-20);
+  const avgVol = Math.round(vol.reduce((a,b) => a+b) / vol.length);
+  document.getElementById('m-vol').textContent = (avgVol/1e6).toFixed(1) + 'M';
+}
+
+// ─── Price Chart ─────────────────────────────────────────────────────────────
+function renderPriceChart(data, range) {
+  const dates = data.dates.slice(-range);
+  const closes = data.close.slice(-range);
+  const sma20 = data.indicators.sma20.slice(-range);
+  const sma50 = data.indicators.sma50.slice(-range);
+  const bbU = data.indicators.bb_upper.slice(-range);
+  const bbL = data.indicators.bb_lower.slice(-range);
+
+  if (priceChart) priceChart.destroy();
+
+  const ctx = document.getElementById('price-chart').getContext('2d');
+  priceChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: dates,
+      datasets: [
+        {
+          label: 'Close',
+          data: closes,
+          borderColor: '#00d2ff',
+          backgroundColor: createGradient(ctx, '#00d2ff'),
+          borderWidth: 2,
+          pointRadius: 0,
+          fill: true,
+          tension: 0.3,
+          order: 1,
+        },
+        {
+          label: 'SMA 20',
+          data: sma20,
+          borderColor: '#ff9900',
+          borderWidth: 1.5,
+          pointRadius: 0,
+          fill: false,
+          tension: 0.3,
+          borderDash: [],
+          order: 2,
+        },
+        {
+          label: 'SMA 50',
+          data: sma50,
+          borderColor: '#7c3aed',
+          borderWidth: 1.5,
+          borderDash: [5, 3],
+          pointRadius: 0,
+          fill: false,
+          tension: 0.3,
+          order: 3,
+        },
+        {
+          label: 'BB Upper',
+          data: bbU,
+          borderColor: 'rgba(0,210,255,0.25)',
+          borderWidth: 1,
+          pointRadius: 0,
+          fill: '+1',
+          backgroundColor: 'rgba(0,210,255,0.04)',
+          tension: 0.3,
+          order: 4,
+        },
+        {
+          label: 'BB Lower',
+          data: bbL,
+          borderColor: 'rgba(0,210,255,0.25)',
+          borderWidth: 1,
+          pointRadius: 0,
+          fill: false,
+          tension: 0.3,
+          order: 5,
+        },
+      ]
+    },
+    options: chartOpts('Price (USD)', dates.length)
+  });
+}
+
+function createGradient(ctx, color) {
+  const g = ctx.createLinearGradient(0, 0, 0, 320);
+  g.addColorStop(0, color.replace(')', ', 0.2)').replace('rgb', 'rgba'));
+  g.addColorStop(1, 'rgba(0,0,0,0)');
+  return g;
+}
+
+function chartOpts(yLabel, n) {
+  return {
+    responsive: true,
+    maintainAspectRatio: false,
+    interaction: { intersect: false, mode: 'index' },
+    plugins: {
+      legend: {
+        labels: { color: '#64748b', font: { family: 'Space Mono', size: 11 }, boxWidth: 20 }
+      },
+      tooltip: {
+        backgroundColor: 'rgba(13,17,23,0.95)',
+        titleColor: '#00d2ff',
+        bodyColor: '#e2e8f0',
+        borderColor: '#1f2a3e',
+        borderWidth: 1,
+        titleFont: { family: 'Space Mono', size: 11 },
+        bodyFont: { family: 'DM Sans', size: 12 },
+        callbacks: {
+          label: ctx => ` ${ctx.dataset.label}: $${Number(ctx.raw).toFixed(2)}`
+        }
+      }
+    },
+    scales: {
+      x: {
+        ticks: {
+          color: '#64748b',
+          font: { family: 'Space Mono', size: 10 },
+          maxTicksLimit: 8,
+          maxRotation: 0,
+        },
+        grid: { color: 'rgba(31,42,62,0.5)' },
+      },
+      y: {
+        ticks: {
+          color: '#64748b',
+          font: { family: 'Space Mono', size: 10 },
+          callback: v => '$' + Number(v).toFixed(0),
+        },
+        grid: { color: 'rgba(31,42,62,0.5)' },
+      }
+    }
+  };
+}
+
+// ─── Range Selector ───────────────────────────────────────────────────────────
+function setRange(range, btn) {
+  displayRange = range;
+  document.querySelectorAll('.chart-tab').forEach(t => t.classList.remove('active'));
+  btn.classList.add('active');
+  if (currentData) renderPriceChart(currentData, range);
+}
+
+// ─── Prediction ───────────────────────────────────────────────────────────────
+async function runPrediction() {
+  if (!currentTicker) return;
+  const model = document.getElementById('model-select').value;
+  const nDays = parseInt(document.getElementById('horizon').value);
+  const btn = document.getElementById('predict-btn');
+
+  btn.disabled = true;
+  btn.textContent = '⏳ TRAINING...';
+  showProgress();
+
+  try {
+    const res = await fetch('/api/predict', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: currentTicker, model, n_days: nDays })
+    });
+
+    const result = await res.json();
+    if (result.error) throw new Error(result.error);
+
+    hideProgress();
+    renderForecastResults(result);
+    showToast(`✓ ${result.model.type} forecast complete in ${result.elapsed_seconds}s`, 'success');
+
+  } catch (e) {
+    hideProgress();
+    showToast(`Error: ${e.message}`, 'error');
+  }
+
+  btn.disabled = false;
+  btn.textContent = '▶ RUN PREDICTION';
+}
+
+function renderForecastResults(result) {
+  const section = document.getElementById('results-section');
+  section.style.display = 'grid';
+
+  // Forecast chart
+  const allDates = [...result.historical_tail.dates, ...result.forecast.dates];
+  const allVals = [...result.historical_tail.values, ...Array(result.forecast.values.length).fill(null)];
+  const fcVals = [...Array(result.historical_tail.values.length).fill(null), ...result.forecast.values];
+  const uci = [...Array(result.historical_tail.values.length).fill(null), ...result.forecast.upper_ci];
+  const lci = [...Array(result.historical_tail.values.length).fill(null), ...result.forecast.lower_ci];
+
+  if (forecastChart) forecastChart.destroy();
+  const ctx = document.getElementById('forecast-chart').getContext('2d');
+  forecastChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: allDates,
+      datasets: [
+        { label: 'Historical', data: allVals, borderColor: '#00d2ff', borderWidth: 1.5, pointRadius: 0, tension: 0.3, fill: false },
+        { label: 'Forecast', data: fcVals, borderColor: '#ff9900', borderWidth: 2, borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+        { label: 'CI Upper', data: uci, borderColor: 'rgba(255,153,0,0.2)', borderWidth: 1, pointRadius: 0, fill: '+1', backgroundColor: 'rgba(255,153,0,0.06)', tension: 0.3 },
+        { label: 'CI Lower', data: lci, borderColor: 'rgba(255,153,0,0.2)', borderWidth: 1, pointRadius: 0, fill: false, tension: 0.3 },
+      ]
+    },
+    options: { ...chartOpts('Price', allDates.length), plugins: { ...chartOpts().plugins, legend: { display: false } } }
+  });
+
+  // Stats card
+  const badgeClass = result.model.type.includes('LSTM') ? 'badge-lstm' :
+                     result.model.type.includes('ARIMA') ? 'badge-arima' : 'badge-ensemble';
+  document.getElementById('res-model-title').innerHTML =
+    `<span class="model-badge ${badgeClass}">${result.model.type}</span>`;
+
+  const fc = result.forecast.values;
+  const lastHist = result.historical_tail.values[result.historical_tail.values.length - 1];
+  const lastFc = fc[fc.length - 1];
+  const fcChg = ((lastFc - lastHist) / lastHist * 100).toFixed(2);
+  const upFc = lastFc >= lastHist;
+
+  document.getElementById('res-stats').innerHTML = `
+    <div class="stat-row"><span class="stat-key">MAE</span><span class="stat-val">$${result.metrics.MAE}</span></div>
+    <div class="stat-row"><span class="stat-key">RMSE</span><span class="stat-val">$${result.metrics.RMSE}</span></div>
+    <div class="stat-row"><span class="stat-key">MAPE</span><span class="stat-val">${result.metrics.MAPE}%</span></div>
+    <div class="stat-row"><span class="stat-key">Dir. Accuracy</span><span class="stat-val">${result.metrics.DirectionalAccuracy}%</span></div>
+    <div class="stat-row"><span class="stat-key">Forecast ${result.forecast.values.length}d</span>
+      <span class="stat-val ${upFc ? 'up' : 'down'}">$${lastFc.toFixed(2)} (${upFc?'▲':'▼'}${Math.abs(fcChg)}%)</span></div>
+    <div class="stat-row"><span class="stat-key">Training time</span><span class="stat-val">${result.elapsed_seconds}s</span></div>
+  `;
+}
+
+// ─── Comparison ───────────────────────────────────────────────────────────────
+async function runComparison() {
+  if (!currentTicker) return;
+  document.getElementById('compare-section').style.display = 'none';
+  showProgress();
+
+  try {
+    const res = await fetch('/api/compare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticker: currentTicker })
+    });
+    const result = await res.json();
+    if (result.error) throw new Error(result.error);
+
+    hideProgress();
+    renderComparison(result);
+    showToast('✓ Model comparison complete', 'success');
+
+  } catch (e) {
+    hideProgress();
+    showToast(`Error: ${e.message}`, 'error');
+  }
+}
+
+function renderComparison(result) {
+  const section = document.getElementById('compare-section');
+  section.style.display = 'block';
+
+  const { dates, comparison } = result;
+  const arima = comparison.arima;
+  const lstm = comparison.lstm;
+
+  if (compareChart) compareChart.destroy();
+  const ctx = document.getElementById('compare-chart').getContext('2d');
+  compareChart = new Chart(ctx, {
+    type: 'line',
+    data: {
+      labels: dates,
+      datasets: [
+        { label: 'Actual', data: arima.backtest_actual, borderColor: '#00d2ff', borderWidth: 2, pointRadius: 0, tension: 0.3, fill: false },
+        { label: 'ARIMA', data: arima.backtest_preds, borderColor: '#a78bfa', borderWidth: 1.5, borderDash: [4,3], pointRadius: 0, tension: 0.3, fill: false },
+        { label: 'LSTM', data: lstm.backtest_preds, borderColor: '#00ff88', borderWidth: 1.5, borderDash: [2,2], pointRadius: 0, tension: 0.3, fill: false },
+      ]
+    },
+    options: chartOpts('Price', dates.length)
+  });
+
+  // Table
+  const metrics = ['MAE', 'RMSE', 'MAPE', 'DirectionalAccuracy'];
+  const labels = ['MAE ($)', 'RMSE ($)', 'MAPE (%)', 'Dir. Acc. (%)'];
+  const lower_is_better = [true, true, true, false];
+
+  let rows = `<tr><th>Metric</th><th><span class="model-badge badge-arima">ARIMA</span></th><th><span class="model-badge badge-lstm">LSTM</span></th></tr>`;
+  metrics.forEach((m, i) => {
+    const av = arima.metrics?.[m] ?? '—';
+    const lv = lstm.metrics?.[m] ?? '—';
+    const aWins = lower_is_better[i] ? av <= lv : av >= lv;
+    rows += `<tr>
+      <td>${labels[i]}</td>
+      <td class="${aWins ? 'winner' : ''}">${av}</td>
+      <td class="${!aWins ? 'winner' : ''}">${lv}</td>
+    </tr>`;
+  });
+
+  document.getElementById('compare-table').innerHTML = rows;
+}
+
+// ─── Progress ─────────────────────────────────────────────────────────────────
+let progTimer;
+function showProgress() {
+  document.getElementById('prog-wrap').style.display = 'block';
+  let pct = 0;
+  const fill = document.getElementById('prog-fill');
+  clearInterval(progTimer);
+  progTimer = setInterval(() => {
+    pct = Math.min(pct + Math.random() * 8, 90);
+    fill.style.width = pct + '%';
+  }, 300);
+}
+
+function hideProgress() {
+  clearInterval(progTimer);
+  const fill = document.getElementById('prog-fill');
+  fill.style.width = '100%';
+  setTimeout(() => {
+    document.getElementById('prog-wrap').style.display = 'none';
+    fill.style.width = '0%';
+  }, 400);
+}
+
+// ─── Toast ────────────────────────────────────────────────────────────────────
+let toastTimer;
+function showToast(msg, type = 'success') {
+  const t = document.getElementById('toast');
+  t.textContent = msg;
+  t.className = `toast ${type} show`;
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove('show'), 3500);
+}
+</script>
+</body>
+</html>
